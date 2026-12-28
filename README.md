@@ -5,8 +5,8 @@
 > Internal knowledge assistant that answers from company documents **with citations**, shows each
 > user **only what their team can see**, and **masks personal data** before anything reaches the LLM.
 
-**Status:** phase 3 done (cited, streamed answers, masking, usage tracking and the daily limit);
-phase 4 (web app and deploy) is next.
+**Status:** phase 4 in progress — the web app (chat, documents, people and teams, usage) is
+done; end-to-end tests and the deploy are next.
 
 ## The problem
 
@@ -335,6 +335,40 @@ remaining tokens.
   embeddings and yesterday's usage do not count, and the report and its access rules; unit tests
   cover the Redis fallback and the conditional increment.
 
+### Web app
+
+Next.js (App Router) at `apps/web`, talking to the API directly (`NEXT_PUBLIC_API_URL`, CORS with
+credentials). Pages: login and sign-up, organization picker, **chat**, **documents**, **people and
+teams** and **usage** (admins only).
+
+- **Client-rendered app pages:** the access token lives in browser memory, so the pages that
+  need it are Client Components; the server has nothing to render for them. TanStack Query
+  caches API reads, and mutations invalidate exactly the keys they change (one `keys` module).
+- **Tokens:** the access token is kept in a module variable, never in `localStorage` (an XSS
+  could read storage). On load, the httpOnly refresh cookie gets a new one. A 401 triggers one
+  refresh and a retry. The refresh is single-flight: the API rotates the refresh token on every
+  use, so two concurrent refreshes (several 401s at once, React Strict Mode) would make the
+  second one fail.
+- **Streaming:** the chat reads Server-Sent Events from a `fetch` POST (`EventSource` only does
+  GET and cannot send the `Authorization` header). A `TextDecoder` in streaming mode keeps
+  multi-byte characters split across chunks intact. "Stop", leaving the page or closing the tab
+  aborts the request, and the API then aborts the call to Claude.
+- **Citations:** the final answer is split at the citation offsets returned by the API. Cited
+  spans are underlined and followed by numbered markers, and a click opens the original passage
+  in a side panel. For answers streamed in the page, the passage comes from the `meta` event and
+  the quoted text is highlighted. For stored conversations, it is fetched from
+  `GET /orgs/:orgId/documents/:documentId/chunks/:chunkId`, which applies the same access rule as
+  the documents.
+- **Same validation on both sides:** forms validate with the Zod schemas from `@knowgate/shared`
+  before sending, and the API validates again. Upload type and size are checked in the browser
+  only to give faster feedback.
+- **The UI gate is UX, not security:** pages hide admin actions from members and redirect
+  anonymous users, but every rule is enforced by the API (403/404). The post-login `?next=` only
+  accepts relative paths, so it cannot become an open redirect.
+- **Usage dashboard:** a meter for today's limit (severity shown by color and by a text label),
+  a bar chart of Claude tokens per local day with a tooltip per bar, and a table with the same
+  data per day and kind.
+
 ### Continuous integration
 
 GitHub Actions runs three parallel jobs on every pull request and on `main`:
@@ -394,6 +428,8 @@ found" and LLM cost control (phase 3).
 - The daily limit is soft (see "Usage and the daily limit"), and a rebuild racing with an answer
   can undercount that one answer until the counter expires. The limit is per organization only:
   one user can spend the whole daily budget.
+- Answers are rendered as plain text with line breaks: Markdown (bold, lists) is not formatted,
+  because formatting would shift the citation offsets.
 - Admins cannot change `dailyTokenLimit` through the API yet; it is set from
   `DAILY_TOKEN_LIMIT_DEFAULT` when the organization is created.
 - Registering an existing e-mail answers 409, which reveals that the account exists (mitigated by
