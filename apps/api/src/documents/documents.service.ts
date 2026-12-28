@@ -139,6 +139,32 @@ export class DocumentsService {
   }
 
   /**
+   * One chunk, so a citation can open the original passage. Same access rule as the document
+   * (404 when the chunk does not exist, belongs to another document or cannot be seen).
+   */
+  async getChunk(membership: OrgMembership, documentId: string, chunkId: string) {
+    const chunk = await this.prisma.chunk.findFirst({
+      where: {
+        id: chunkId,
+        documentId,
+        organizationId: membership.organizationId,
+        document: documentAccessWhere(membership),
+      },
+      select: {
+        id: true,
+        documentId: true,
+        position: true,
+        reference: true,
+        content: true,
+        document: { select: { title: true } },
+      },
+    });
+    if (!chunk) throw new NotFoundException('Chunk not found');
+    const { document, ...rest } = chunk;
+    return { ...rest, documentTitle: document.title };
+  }
+
+  /**
    * Retries a FAILED document. Only chunks still without an embedding are sent again, so the
    * work already paid for is kept.
    */
