@@ -52,6 +52,16 @@ export class DocumentsController {
     return this.documents.get(membership, documentId);
   }
 
+  /** The original passage behind a citation (masked, as stored). */
+  @Get(':documentId/chunks/:chunkId')
+  getChunk(
+    @CurrentMembership() membership: OrgMembership,
+    @Param('documentId', uuidParam()) documentId: string,
+    @Param('chunkId', uuidParam()) chunkId: string,
+  ) {
+    return this.documents.getChunk(membership, documentId, chunkId);
+  }
+
   /** 202: accepted, the embeddings are computed in the background. */
   @Post(':documentId/reprocess')
   @Roles('ADMIN')

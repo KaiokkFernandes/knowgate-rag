@@ -268,6 +268,47 @@ describe('Documents (integration)', () => {
       await as(outsider).get(`/orgs/${orgId}/documents/${shared.id}`).expect(200);
     });
 
+    it('opens a cited chunk only for users who can see its document', async () => {
+      const admin = await registerUser(app);
+      const hrMember = await registerUser(app);
+      const outsider = await registerUser(app);
+      const orgId = await createOrg(admin);
+      await addMember(admin, orgId, hrMember);
+      await addMember(admin, orgId, outsider);
+      const hr = await createTeam(admin, orgId, 'RH');
+      await as(admin).put(`/orgs/${orgId}/teams/${hr}/members/${hrMember.id}`).expect(204);
+      const restricted = (
+        await as(admin)
+          .upload(orgId, Buffer.from('Salários revisados em março'), 'salarios.txt', {
+            visibility: 'TEAMS',
+            teamIds: hr,
+          })
+          .expect(201)
+      ).body as DocumentView;
+      const other = (await as(admin).upload(orgId, Buffer.from('Geral'), 'g.txt').expect(201))
+        .body as DocumentView;
+      const { rows } = await pool.query<{ id: string }>(
+        'SELECT id FROM "Chunk" WHERE "documentId" = $1',
+        [restricted.id],
+      );
+      const chunkId = rows[0]!.id;
+      const path = `/orgs/${orgId}/documents/${restricted.id}/chunks/${chunkId}`;
+
+      const response = await as(hrMember).get(path).expect(200);
+      expect(response.body).toEqual({
+        id: chunkId,
+        documentId: restricted.id,
+        documentTitle: 'salarios',
+        position: 0,
+        reference: null,
+        content: 'Salários revisados em março',
+      });
+      await as(admin).get(path).expect(200);
+      await as(outsider).get(path).expect(404);
+      // The chunk id under another document of the same organization.
+      await as(hrMember).get(`/orgs/${orgId}/documents/${other.id}/chunks/${chunkId}`).expect(404);
+    });
+
     it('never exposes a document through another organization route', async () => {
       const adminA = await registerUser(app);
       const adminB = await registerUser(app);
