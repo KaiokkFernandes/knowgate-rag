@@ -13,6 +13,7 @@ describe('validateEnv', () => {
     ).toMatchObject({
       EMBEDDING_PROVIDER: 'fake',
       EMBEDDING_DIMENSION: 1024,
+      USAGE_TIME_ZONE: 'America/Sao_Paulo',
     });
     expect(
       validateEnv({ ...base, NODE_ENV: 'production', VOYAGE_API_KEY: 'k', ANTHROPIC_API_KEY: 'k' }),
@@ -56,6 +57,11 @@ describe('validateEnv', () => {
       'an overlap not smaller than the chunk',
       { EMBEDDING_PROVIDER: 'fake', CHUNK_TARGET_TOKENS: '100', CHUNK_OVERLAP_TOKENS: '100' },
       'CHUNK_OVERLAP_TOKENS',
+    ],
+    [
+      'an unknown usage time zone',
+      { EMBEDDING_PROVIDER: 'fake', LLM_PROVIDER: 'fake', USAGE_TIME_ZONE: 'Mars/Olympus' },
+      'USAGE_TIME_ZONE',
     ],
   ])('rejects %s', (_case, env, key) => {
     expect(() => validateEnv({ ...base, ...env })).toThrow(key);

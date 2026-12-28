@@ -5,8 +5,8 @@
 > Internal knowledge assistant that answers from company documents **with citations**, shows each
 > user **only what their team can see**, and **masks personal data** before anything reaches the LLM.
 
-**Status:** phase 3 in progress — answers with citations and streaming are done; the daily usage
-limit is next.
+**Status:** phase 3 done (cited, streamed answers, masking, usage tracking and the daily limit);
+phase 4 (web app and deploy) is next.
 
 ## The problem
 
@@ -289,6 +289,52 @@ user's own conversations.
   SSE order, citation offsets, "not found" without a model call, team visibility, masking,
   conversation ownership, history and mid-stream failures.
 
+### Usage and the daily limit
+
+Every billable call is a `UsageEvent` in PostgreSQL (`CHAT`, `EMBEDDING`, later `CONTEXTUALIZE`),
+with tokens and cost in USD. Before each chat question, the API checks the organization's
+`dailyTokenLimit`; once today's Claude tokens (input, cached input and output) reach it, the
+request gets **429** before anything is spent:
+
+```json
+{
+  "statusCode": 429,
+  "code": "DAILY_TOKEN_LIMIT_EXCEEDED",
+  "message": "Sua organização atingiu o limite diário de uso do assistente. ...",
+  "resetsAt": "2026-12-29T03:00:00.000Z"
+}
+```
+
+with a `Retry-After` header (seconds until the reset). `GET /orgs/:orgId/usage?days=30` (admins
+only) returns tokens, cost and event count per local day and kind, plus today's used and
+remaining tokens.
+
+- **PostgreSQL is the source of truth, Redis a rebuildable counter:** a per-day key
+  (`usage:tokens:<orgId>:<date>`, expiring after 2 days) avoids a `SUM` per question. A missing
+  key (restart, eviction, first question of the day) is rebuilt from `UsageEvent` with `SET NX`,
+  so a concurrent rebuild never overwrites a counter another request already incremented.
+  Increments run in a Lua script that only touches an existing key: incrementing a missing key
+  would create a counter holding only that one event. If Redis is down, the check falls back to
+  the database (the limit still holds; it just costs a query). The report always reads
+  PostgreSQL.
+- **What counts:** only Claude tokens (`CHAT`, `CONTEXTUALIZE`). Embeddings are recorded for cost
+  but are a different, much cheaper unit; counting them would let one large upload block the
+  chat for the day.
+- **The day is local:** it starts at midnight in `USAGE_TIME_ZONE` (`America/Sao_Paulo` by
+  default), not UTC, so the budget does not reset at 21:00 for Brazilian users. PostgreSQL
+  computes the day boundaries (`AT TIME ZONE`), which handles daylight saving time; the lower
+  bound stays a `timestamptz`, so the `(organizationId, createdAt)` index applies.
+- **Checked first:** the limit runs before retrieval, so a blocked organization does not even pay
+  for the query embedding, and the 429 is a plain HTTP response (the stream has not started).
+- **Soft limit by design:** the check happens before the answer, whose size is only known
+  afterwards, so the last answer of the day can go over the limit (by at most `CLAUDE_MAX_TOKENS`
+  per concurrent request). Reserving `CLAUDE_MAX_TOKENS` up front would make it exact, at the cost
+  of refusing questions that would have fit.
+- **Tests:** integration tests prove the 429 (members and admins, no model call, nothing stored,
+  other organizations unaffected), the rebuild from PostgreSQL after the key is lost, that
+  embeddings and yesterday's usage do not count, and the report and its access rules; unit tests
+  cover the Redis fallback and the conditional increment.
+
 ### Continuous integration
 
 GitHub Actions runs three parallel jobs on every pull request and on `main`:
@@ -345,6 +391,11 @@ found" and LLM cost control (phase 3).
 - Changing the `portuguese_unaccent` configuration does not recompute existing `searchVector`
   values; rows must be updated explicitly.
 - Rate limit counters live in memory: with several API instances they must move to Redis.
+- The daily limit is soft (see "Usage and the daily limit"), and a rebuild racing with an answer
+  can undercount that one answer until the counter expires. The limit is per organization only:
+  one user can spend the whole daily budget.
+- Admins cannot change `dailyTokenLimit` through the API yet; it is set from
+  `DAILY_TOKEN_LIMIT_DEFAULT` when the organization is created.
 - Registering an existing e-mail answers 409, which reveals that the account exists (mitigated by
   the rate limit; avoiding it would require e-mail confirmation, out of scope).
 - Members are added by e-mail only if they already have an account; invitation links for new

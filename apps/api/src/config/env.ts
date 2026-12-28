@@ -1,5 +1,14 @@
 import { z } from 'zod';
 
+function isValidTimeZone(timeZone: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Environment variables the API needs to boot.
  * Validated once at startup (fail fast): if something is missing or malformed,
@@ -20,8 +29,13 @@ export const envSchema = z
     // Requests per minute per IP: every route / login and register (brute-force protection).
     RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(100),
     AUTH_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(5),
-    // Daily token budget given to new organizations (usage limit, phase 3).
+    // Daily Claude token budget given to new organizations (input + output tokens).
     DAILY_TOKEN_LIMIT_DEFAULT: z.coerce.number().int().positive().default(200_000),
+    // IANA time zone whose midnight starts a new usage day (Brazil has had no DST since 2019).
+    USAGE_TIME_ZONE: z
+      .string()
+      .refine(isValidTimeZone, { error: 'USAGE_TIME_ZONE must be an IANA time zone' })
+      .default('America/Sao_Paulo'),
     // Largest accepted upload (10 MB).
     UPLOAD_MAX_BYTES: z.coerce
       .number()
