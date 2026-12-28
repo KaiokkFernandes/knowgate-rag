@@ -4,6 +4,7 @@ import type { Response } from 'express';
 import { uuidParam } from '../common/params';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { CurrentMembership, type OrgMembership } from '../organizations/org-access';
+import { UsageLimitExceededException } from '../usage/usage-limit.exception';
 import { ChatService } from './chat.service';
 
 @Controller('orgs/:orgId')
@@ -24,7 +25,16 @@ export class ChatController {
     @Body(new ZodValidationPipe(chatRequestSchema)) body: ChatRequest,
     @Res() res: Response,
   ): Promise<void> {
-    const prepared = await this.chat.prepare(membership, body.question, body.conversationId);
+    let prepared;
+    try {
+      prepared = await this.chat.prepare(membership, body.question, body.conversationId);
+    } catch (error) {
+      // Standard 429 hint for clients: seconds until the daily counter resets.
+      if (error instanceof UsageLimitExceededException) {
+        res.set('Retry-After', String(error.retryAfterSeconds()));
+      }
+      throw error;
+    }
 
     res.status(200).set({
       'Content-Type': 'text/event-stream; charset=utf-8',

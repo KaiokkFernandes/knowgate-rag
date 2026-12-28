@@ -8,6 +8,7 @@ import { type AnswerEvent, LLM_PROVIDER, type LlmProvider } from '../llm/llm-pro
 import type { OrgMembership } from '../organizations/org-access';
 import { maskPii } from '../privacy/pii-masker';
 import { RetrievalService } from '../retrieval/retrieval.service';
+import { UsageService } from '../usage/usage.service';
 
 export const NOT_FOUND_ANSWER = 'Não encontrei essa informação nos documentos disponíveis.';
 /** Earlier messages sent back as context for follow-up questions (3 question/answer turns). */
@@ -41,6 +42,7 @@ export class ChatService {
     @Inject(PRISMA) private readonly prisma: PrismaClient,
     @Inject(LLM_PROVIDER) private readonly llm: LlmProvider,
     private readonly retrieval: RetrievalService,
+    private readonly usage: UsageService,
     config: ConfigService<Env, true>,
   ) {
     this.minSimilarity = config.get('CHAT_MIN_SIMILARITY', { infer: true });
@@ -48,8 +50,8 @@ export class ChatService {
   }
 
   /**
-   * Everything that can fail with a plain HTTP error (unknown conversation, retrieval) runs
-   * here, before the response switches to an event stream.
+   * Everything that can fail with a plain HTTP error (usage limit, unknown conversation,
+   * retrieval) runs here, before the response switches to an event stream.
    */
   async prepare(
     membership: OrgMembership,
@@ -57,6 +59,9 @@ export class ChatService {
     conversationId?: string,
   ): Promise<PreparedQuestion> {
     const { organizationId, userId } = membership;
+    // First: an organization over its daily limit gets a 429 before anything is spent, the
+    // query embedding included.
+    await this.usage.assertWithinLimit(organizationId);
     // Masked once, before it is stored, embedded, sent to Claude or logged.
     const question = maskPii(rawQuestion).text;
 
@@ -174,8 +179,12 @@ export class ChatService {
       costUsd: this.llm.costUsd(usage),
     };
     const message = await this.saveAssistant(conversationId, answer, citations, tokens);
-    await this.prisma.usageEvent.create({
-      data: { organizationId, userId, kind: 'CHAT', model: this.llm.model, ...tokens },
+    await this.usage.record({
+      organizationId,
+      userId,
+      kind: 'CHAT',
+      model: this.llm.model,
+      ...tokens,
     });
 
     return {

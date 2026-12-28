@@ -12,6 +12,7 @@ import { OrganizationsModule } from './organizations/organizations.module';
 import { RedisModule } from './redis/redis.module';
 import { RetrievalModule } from './retrieval/retrieval.module';
 import { SecurityModule } from './security/security.module';
+import { UsageModule } from './usage/usage.module';
 import { UsersModule } from './users/users.module';
 
 @Module({
@@ -36,6 +37,7 @@ import { UsersModule } from './users/users.module';
     DocumentsModule,
     RetrievalModule,
     LlmModule,
+    UsageModule,
     ChatModule,
   ],
 })
